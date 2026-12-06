@@ -1,13 +1,13 @@
 import { Router, Request, Response } from "express";
-import { verifyAuth } from "../middlewares/auth.middleware.js";
+import { verifyAuth, AuthRequest } from "../middlewares/auth.middleware.js";
 
 const router = Router();
 
-// প্রথমে verifyAuth গার্ড চেক করবে, পাস করলে req.user পাঠিয়ে দেবে
 router.get("/me", verifyAuth, (req: Request, res: Response) => {
+  const currentUser = (req as AuthRequest).user;
   res.status(200).json({
     success: true,
-    user: req.user,
+    user: currentUser,
   });
 });
 

@@ -9,6 +9,5 @@
     "esModuleInterop": true,
     "skipLibCheck": true
   },
-  "include": ["src/**/*"],
-  "files": ["src/types/express.d.ts"]
+  "include": ["src/**/*"]
 }
