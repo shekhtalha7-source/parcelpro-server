@@ -1,6 +1,9 @@
 import mongoose from "mongoose";
 // Database connect function
 const connectDB = async () => {
+    if (mongoose.connection.readyState === 1) {
+        return;
+    }
     try {
         // .env থেকে MongoDB URL নেওয়া
         const uri = process.env.MONGODB_URI;

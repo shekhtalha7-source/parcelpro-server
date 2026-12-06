@@ -1,6 +1,7 @@
 import express from "express";
 import cors from "cors";
-import userRoutes from "./routes/user.routes.js";
+import userRoutes from "./routes/user.js";
+const allowedOrigin = (process.env.CLIENT_URL || "http://localhost:3000").replace(/\/$/, "");
 // Express Application তৈরি
 const app = express();
 // Frontend-এর সঙ্গে যোগাযোগের অনুমতি
