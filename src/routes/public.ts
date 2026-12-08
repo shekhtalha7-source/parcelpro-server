@@ -5,10 +5,14 @@ import Branch from "../models/Branch.js";
 import { getRates } from "../models/PricingConfig.js";
 import { calculateFee } from "../utils/pricing.js";
 import { sendError } from "../utils/sendError.js";
+import TrackingEvent from "../models/TrackingEvent.js";
+import Parcel from "../models/Parcel.js";
+const MAX_WEIGHT_KG = 50; // TODO: ask the client ...
+
 
 const router = Router();
 
-const MAX_WEIGHT_KG = 50; // TODO: ask the client for the real maximum (question in the guide, section 13)
+
 
 const feeSchema = z.object({
   originBranchId: z.string().refine(isValidObjectId, "invalid branch id"),
@@ -39,6 +43,35 @@ router.post("/fee", async (req: Request, res: Response) => {
       fee: { ...fee, currency: "BDT" },
       route: { from: origin.name, to: destination.name },
     });
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+// GET /api/public/track/PP-20261207-8F3K2Q   (no login needed)
+router.get("/track/:trackingId", async (req: Request, res: Response) => {
+  try {
+    const trackingId = String(req.params.trackingId).trim().toUpperCase();
+
+    // WHITELIST: .select() lists the ONLY fields we allow. sender, receiver, phone, address are NOT listed.
+    const parcel = await Parcel.findOne({ trackingId })
+      .select("trackingId status createdAt estimatedDeliveryDate originBranchId destinationBranchId currentBranchId")
+      .populate("originBranchId", "name area district")
+      .populate("destinationBranchId", "name area district")
+      .populate("currentBranchId", "name area district")
+      .lean();
+
+    if (!parcel) {
+      res.status(404).json({ success: false, message: "Parcel not found" });
+      return;
+    }
+
+    const events = await TrackingEvent.find({ parcelId: parcel._id })
+      .sort({ createdAt: 1 }) // oldest first
+      .select("status note createdAt") // WHITELIST again: no actorId, no actorRole
+      .lean();
+
+    res.status(200).json({ success: true, parcel, events });
   } catch (err) {
     sendError(res, err);
   }

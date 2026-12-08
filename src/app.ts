@@ -5,7 +5,7 @@ import userRoutes from "./routes/user.js";
 import branchRoute from "./routes/branch.js";
 import adminRoutes from "./routes/admin.js";
 import publicRoutes from "./routes/public.js"
-
+import parcelRoutes from "./routes/parcel.js"; 
 
 // Express Application তৈরি
 const app: Application = express();
@@ -39,6 +39,7 @@ app.use("/api/users", userRoutes); // <-- ২. নতুন রুট যুক�
 app.use("/api/branches", branchRoute); // public list
 app.use("/api/admin", adminRoutes);     // admin only (protected inside the file)
 app.use("/api/public", publicRoutes);
+app.use("/api/parcels", parcelRoutes);   
 
 // Export
 export default app;

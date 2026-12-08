@@ -1,7 +1,8 @@
-import "dotenv/config"; // load .env first
+import "dotenv/config"; // .env ফাইল আগে লোড
 import mongoose from "mongoose";
 import connectDB from "../config/db.js";
 import Branch from "../models/Branch.js";
+import { getRates } from "../models/PricingConfig.js"; // ✅ নতুন: ওপরে import-এর সাথে
 
 const BRANCHES = [
   { code: "DHK-01", name: "Dhaka Motijheel", division: "Dhaka", district: "Dhaka", area: "Motijheel", address: "Motijheel C/A, Dhaka", lat: 23.7335, lng: 90.4172 },
@@ -17,12 +18,17 @@ const BRANCHES = [
 ];
 
 async function main() {
-  await connectDB(); // 1) open the database
+  await connectDB(); // ১) database খোলো
+
   for (const b of BRANCHES) {
-    // 2) add each branch only if its code is not there yet ($setOnInsert = write only when creating)
+    // ২) প্রতিটা branch যোগ করো, কিন্তু code আগে থাকলে আবার করবে না
     await Branch.updateOne({ code: b.code }, { $setOnInsert: b }, { upsert: true });
   }
   console.log(`✅ ${BRANCHES.length} branches ready`);
-  await mongoose.disconnect(); // 3) close the connection so the script can finish
+
+  await getRates(); // ✅ নতুন: দামের তালিকা (60 / 120 / 20) না থাকলে বানাও
+  console.log("✅ pricing ready");
+
+  await mongoose.disconnect(); // ৩) সংযোগ বন্ধ করো, নইলে script শেষ হয় না
 }
 main();
