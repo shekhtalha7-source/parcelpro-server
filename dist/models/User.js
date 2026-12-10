@@ -15,10 +15,15 @@ const userSchema = new Schema({
         default: "active",
     },
     branchId: { type: String, default: "" },
-}, {
-    collection: "user", // Better Auth-এর তৈরি করা 'user' কালেকশনের সাথে মিল
-    strict: false, // বাড়তি কোনো ফিল্ড থাকলেও যেন এরর না দেয়
-    timestamps: true, // কবে তৈরি ও আপডেট হয়েছে তার সময় অটো সেভ হবে
-});
+}, 
+// models/User.ts — change only the options part (2nd argument of new Schema)
+{
+    collection: "user", // Better Auth owns this collection
+    strict: false, // allow fields we did not list
+    timestamps: false, // Better Auth already manages createdAt/updatedAt
+    autoIndex: false, // do NOT let Mongoose create/change indexes here
+}
+// and in the email field remove "unique: true":  email: { type: String, required: true },
+);
 const User = mongoose.models.User || mongoose.model("User", userSchema);
 export default User;

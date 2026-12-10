@@ -1,18 +1,34 @@
 import express from "express";
 import cors from "cors";
+import connectDB from "./config/db.js";
 import userRoutes from "./routes/user.js";
-const allowedOrigin = (process.env.CLIENT_URL || "http://localhost:3000").replace(/\/$/, "");
+import branchRoute from "./routes/branch.js";
+import adminRoutes from "./routes/admin.js";
+import publicRoutes from "./routes/public.js";
+import parcelRoutes from "./routes/parcel.js";
 // Express Application তৈরি
 const app = express();
 // Frontend-এর সঙ্গে যোগাযোগের অনুমতি
+const allowedOrigin = (process.env.CLIENT_URL || "http://localhost:3000").replace(/\/$/, "");
 app.use(cors({
-    origin: process.env.CLIENT_URL || "http://localhost:3000",
+    origin: allowedOrigin,
     credentials: true,
 }));
 // JSON Data গ্রহণ
 app.use(express.json());
 // Form Data গ্রহণ
 app.use(express.urlencoded({ extended: true }));
+// প্রতিটি API রিকোয়েস্টের আগে ডাটাবেজ কানেক্ট নিশ্চিত করা (Vercel-এর জন্য জরুরি)
+app.use(async (_req, res, next) => {
+    try {
+        await connectDB();
+        next();
+    }
+    catch (error) {
+        console.error("DB middleware error:", error);
+        res.status(500).json({ success: false, message: "Database connection failed" });
+    }
+});
 // Home Route
 app.get("/", (_req, res) => {
     res.status(200).json({
@@ -20,6 +36,10 @@ app.get("/", (_req, res) => {
         message: "ParcelPro Server is running!",
     });
 });
-app.use("/api/users", userRoutes); // <-- ২. নতুন রুট যুক্ত করা
+app.use("/api/users", userRoutes);
+app.use("/api/branches", branchRoute);
+app.use("/api/admin", adminRoutes);
+app.use("/api/public", publicRoutes);
+app.use("/api/parcels", parcelRoutes);
 // Export
 export default app;

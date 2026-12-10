@@ -65,7 +65,7 @@ const parcelSchema = new Schema<IParcel>(
     failedReason: { type: String },
     attemptCount: { type: Number, default: 0 },
     estimatedDeliveryDate: { type: Date },
-  },
+  },  
   { timestamps: true }
 );
 
