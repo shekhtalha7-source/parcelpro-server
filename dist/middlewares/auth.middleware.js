@@ -1,54 +1,101 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import User from "../models/User.js";
-const jwksUrl = process.env.AUTH_JWKS_URL || "http://localhost:3000/api/auth/jwks";
+// Better Auth JWT configuration
+const authIssuer = (process.env.AUTH_ISSUER || "http://localhost:3000").replace(/\/$/, "");
+const jwksUrl = process.env.AUTH_JWKS_URL ||
+    `${authIssuer}/api/auth/jwks`;
+const authAudience = process.env.AUTH_AUDIENCE || authIssuer;
+// Public keys used to verify JWT signatures
 const JWKS = createRemoteJWKSet(new URL(jwksUrl));
+// Verify authentication
 export const verifyAuth = async (req, res, next) => {
-    try {
-        const authHeader = req.headers.authorization;
-        if (!authHeader || !authHeader.startsWith("Bearer ")) {
-            res.status(401).json({ success: false, message: "Please log in first" });
-            return;
-        }
-        const token = authHeader.split(" ")[1];
-        const { payload } = await jwtVerify(token, JWKS, {
-            issuer: process.env.AUTH_ISSUER || "http://localhost:3000",
+    // 1. Read Authorization header
+    const authHeader = req.headers.authorization;
+    if (!authHeader?.startsWith("Bearer ")) {
+        res.status(401).json({
+            success: false,
+            message: "Please log in first",
         });
-        const userId = payload.sub;
-        if (!userId) {
-            res.status(401).json({ success: false, message: "Invalid token" });
+        return;
+    }
+    const token = authHeader.slice(7);
+    if (!token) {
+        res.status(401).json({
+            success: false,
+            message: "Token is missing",
+        });
+        return;
+    }
+    // 2. Verify JWT token
+    let userId;
+    try {
+        const { payload } = await jwtVerify(token, JWKS, {
+            issuer: authIssuer,
+            audience: authAudience,
+        });
+        if (typeof payload.sub !== "string" || !payload.sub) {
+            res.status(401).json({
+                success: false,
+                message: "Invalid token",
+            });
             return;
         }
-        const user = await User.findById(userId);
+        userId = payload.sub;
+    }
+    catch (error) {
+        console.error("JWT verification failed:", error);
+        res.status(401).json({
+            success: false,
+            message: "Invalid or expired token",
+        });
+        return;
+    }
+    // 3. Find user and check account status
+    try {
+        const user = await User.findOne({ id: userId });
         if (!user) {
-            res.status(401).json({ success: false, message: "User not found" });
+            res.status(401).json({
+                success: false,
+                message: "User not found",
+            });
             return;
         }
         if (user.status !== "active") {
             res.status(403).json({
                 success: false,
-                message: `Access blocked. Your account is ${user.status}.`,
+                message: "Your account is not active",
             });
             return;
         }
-        // ২. (req as AuthRequest).user-এ ইউজার সেভ করা
+        // 4. Attach user to Express request
         req.user = user;
+        // 5. Continue to next middleware
         next();
     }
     catch (error) {
-        console.error("Auth error:", error);
-        res.status(401).json({ success: false, message: "Invalid or expired token" });
+        console.error("User authentication database error:", error);
+        res.status(500).json({
+            success: false,
+            message: "Authentication service unavailable",
+        });
     }
 };
+// Check user role
 export const requireRole = (...allowedRoles) => {
     return (req, res, next) => {
         const currentUser = req.user;
         if (!currentUser) {
-            res.status(401).json({ success: false, message: "Unauthorized" });
+            res.status(401).json({
+                success: false,
+                message: "Unauthorized",
+            });
             return;
         }
-        const hasPermission = allowedRoles.includes(currentUser.role);
-        if (!hasPermission) {
-            res.status(403).json({ success: false, message: "You do not have permission" });
+        if (!allowedRoles.includes(currentUser.role)) {
+            res.status(403).json({
+                success: false,
+                message: "You do not have permission",
+            });
             return;
         }
         next();

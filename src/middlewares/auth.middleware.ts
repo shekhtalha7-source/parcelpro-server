@@ -1,57 +1,66 @@
 
-import type {
-  Request,
-  Response,
-  NextFunction,
-} from "express";
-
-import {
-  createRemoteJWKSet,
-  jwtVerify,
-} from "jose";
+import type { Request, Response, NextFunction } from "express";
+import { createRemoteJWKSet, jwtVerify } from "jose";
 
 import User from "../models/User.js";
 import type { IUser, UserRole } from "../models/User.js";
 
-// Add user information to Express Request
 export interface AuthRequest extends Request {
   user?: IUser;
 }
 
+// Better Auth JWT configuration
+const authIssuer = (
+  process.env.AUTH_ISSUER || "http://localhost:3000"
+).replace(/\/$/, "");
+
 const jwksUrl =
   process.env.AUTH_JWKS_URL ||
-  "http://localhost:3000/api/auth/jwks";
+  `${authIssuer}/api/auth/jwks`;
 
+const authAudience =
+  process.env.AUTH_AUDIENCE || authIssuer;
+
+// Public keys used to verify JWT signatures
 const JWKS = createRemoteJWKSet(new URL(jwksUrl));
 
-// Check whether the user is logged in
+// Verify authentication
 export const verifyAuth = async (
   req: Request,
   res: Response,
   next: NextFunction
 ): Promise<void> => {
+  // 1. Read Authorization header
+  const authHeader = req.headers.authorization;
+
+  if (!authHeader?.startsWith("Bearer ")) {
+    res.status(401).json({
+      success: false,
+      message: "Please log in first",
+    });
+    return;
+  }
+
+  const token = authHeader.slice(7);
+
+  if (!token) {
+    res.status(401).json({
+      success: false,
+      message: "Token is missing",
+    });
+    return;
+  }
+
+  // 2. Verify JWT token
+  let userId: string;
+
   try {
-    const authHeader = req.headers.authorization;
-
-    if (!authHeader?.startsWith("Bearer ")) {
-      res.status(401).json({
-        success: false,
-        message: "Please log in first",
-      });
-      return;
-    }
-
-    const token = authHeader.slice(7);
-
     const { payload } = await jwtVerify(token, JWKS, {
-      issuer:
-        process.env.AUTH_ISSUER ||
-        "http://localhost:3000",
+      issuer: authIssuer,
+      audience: authAudience,
     });
 
-    const userId = payload.sub;
-
-    if (!userId) {
+    if (typeof payload.sub !== "string" || !payload.sub) {
       res.status(401).json({
         success: false,
         message: "Invalid token",
@@ -59,7 +68,20 @@ export const verifyAuth = async (
       return;
     }
 
-    const user = await User.findById(userId);
+    userId = payload.sub;
+  } catch (error) {
+    console.error("JWT verification failed:", error);
+
+    res.status(401).json({
+      success: false,
+      message: "Invalid or expired token",
+    });
+    return;
+  }
+
+  // 3. Find user and check account status
+  try {
+    const user = await User.findOne({ id: userId });
 
     if (!user) {
       res.status(401).json({
@@ -77,15 +99,17 @@ export const verifyAuth = async (
       return;
     }
 
+    // 4. Attach user to Express request
     (req as AuthRequest).user = user;
 
+    // 5. Continue to next middleware
     next();
   } catch (error) {
-    console.error("Authentication error:", error);
+    console.error("User authentication database error:", error);
 
-    res.status(401).json({
+    res.status(500).json({
       success: false,
-      message: "Invalid or expired token",
+      message: "Authentication service unavailable",
     });
   }
 };
