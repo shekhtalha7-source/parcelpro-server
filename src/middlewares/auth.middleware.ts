@@ -81,7 +81,7 @@ export const verifyAuth = async (
 
   // 3. Find user and check account status
   try {
-    const user = await User.findOne({ id: userId });
+    const user = await User.findOne({userId});
 
     if (!user) {
       res.status(401).json({
