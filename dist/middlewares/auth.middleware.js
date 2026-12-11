@@ -1,4 +1,5 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
+import mongoose from "mongoose";
 import User from "../models/User.js";
 // Better Auth JWT configuration
 const authIssuer = (process.env.AUTH_ISSUER || "http://localhost:3000").replace(/\/$/, "");
@@ -50,9 +51,17 @@ export const verifyAuth = async (req, res, next) => {
         });
         return;
     }
+    console.log("JWT USER ID:", userId);
     // 3. Find user and check account status
     try {
-        const user = await User.findOne({ id: userId });
+        const user = await User.findOne({
+            $or: [
+                { id: userId },
+                ...(mongoose.isValidObjectId(userId)
+                    ? [{ _id: new mongoose.Types.ObjectId(userId) }]
+                    : []),
+            ],
+        });
         if (!user) {
             res.status(401).json({
                 success: false,

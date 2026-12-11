@@ -1,7 +1,7 @@
 
 import type { Request, Response, NextFunction } from "express";
 import { createRemoteJWKSet, jwtVerify } from "jose";
-
+import mongoose from "mongoose";
 import User from "../models/User.js";
 import type { IUser, UserRole } from "../models/User.js";
 
@@ -78,10 +78,17 @@ export const verifyAuth = async (
     });
     return;
   }
-
+console.log("JWT USER ID:", userId);
   // 3. Find user and check account status
   try {
-    const user = await User.findOne({userId});
+  const user = await User.findOne({
+  $or: [
+    { id: userId },
+    ...(mongoose.isValidObjectId(userId)
+      ? [{ _id: new mongoose.Types.ObjectId(userId) }]
+      : []),
+  ],
+});
 
     if (!user) {
       res.status(401).json({
