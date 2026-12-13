@@ -1,5 +1,5 @@
 import { Router, Request, Response } from "express";
-import { isValidObjectId } from "mongoose";
+import mongoose, { isValidObjectId } from "mongoose";
 import { z } from "zod";
 import { verifyAuth, requireRole, AuthRequest } from "../middlewares/auth.middleware.js";
 import Branch from "../models/Branch.js";
@@ -13,6 +13,211 @@ import { MAX_WEIGHT_KG } from "../utils/constants.js";
 import { sendError } from "../utils/sendError.js";
 
 const router = Router();
+
+
+// ---------- PATCH /api/parcels/:id/status ----------
+
+// 1. Validate incoming status update data
+const updateStatusSchema = z
+  .object({
+    status: z.enum(PARCEL_STATUSES),
+    note: z.string().trim().max(300).optional(),
+  })
+  .strict();
+
+// 2. Operator/Admin can update parcel status
+router.patch(
+  "/:id/status",
+  verifyAuth,
+  requireRole("operator", "admin"),
+  async (req: Request, res: Response) => {
+    const session = await mongoose.startSession();
+
+    try {
+      // Get logged-in operator/admin
+      const me = (req as AuthRequest).user!;
+
+      // Get parcel ID
+      const id = String(req.params.id);
+
+      // Validate MongoDB ObjectId
+      if (!isValidObjectId(id)) {
+        res.status(404).json({
+          success: false,
+          message: "Parcel not found",
+        });
+        return;
+      }
+
+      // Validate request body
+      const data = updateStatusSchema.parse(req.body);
+
+      let responseStatus = 500;
+      let responseBody: Record<string, unknown> = {
+        success: false,
+        message: "Status update failed",
+      };
+
+      // 3. Start MongoDB transaction
+      await session.withTransaction(async () => {
+        // Find parcel inside transaction
+        const existingParcel = await Parcel.findById(id).session(session);
+
+        if (!existingParcel) {
+          responseStatus = 404;
+          responseBody = {
+            success: false,
+            message: "Parcel not found",
+          };
+          return;
+        }
+
+        // 4. Prevent changes to terminal statuses
+        if (
+          existingParcel.status === "DELIVERED" ||
+          existingParcel.status === "CANCELLED"
+        ) {
+          responseStatus = 409;
+          responseBody = {
+            success: false,
+            message: `Cannot update a ${existingParcel.status} parcel`,
+          };
+          return;
+        }
+
+        // Prevent duplicate status updates
+        if (existingParcel.status === data.status) {
+          responseStatus = 409;
+          responseBody = {
+            success: false,
+            message: "Parcel already has this status",
+          };
+          return;
+        }
+
+        // 5. Update parcel status
+        const updatedParcel = await Parcel.findOneAndUpdate(
+          {
+            _id: id,
+            status: existingParcel.status,
+          },
+          {
+            $set: {
+              status: data.status,
+            },
+          },
+          {
+            new: true,
+            runValidators: true,
+            session,
+          }
+        );
+
+        // Another request may have changed the parcel
+        if (!updatedParcel) {
+          responseStatus = 409;
+          responseBody = {
+            success: false,
+            message: "Parcel was modified by another request. Try again.",
+          };
+          return;
+        }
+
+        // 6. Create immutable tracking history
+        await TrackingEvent.create(
+          [
+            {
+              parcelId: updatedParcel._id,
+              status: updatedParcel.status,
+              branchId: updatedParcel.currentBranchId,
+              note:
+                data.note ||
+                `Parcel status changed to ${updatedParcel.status}`,
+              actorId: String(me._id),
+              actorRole: me.role,
+            },
+          ],
+          { session }
+        );
+
+        // 7. Prepare success response
+        responseStatus = 200;
+
+        responseBody = {
+          success: true,
+          message: "Parcel status updated successfully",
+          parcel: {
+            _id: updatedParcel._id,
+            trackingId: updatedParcel.trackingId,
+            status: updatedParcel.status,
+          },
+        };
+      });
+
+      res.status(responseStatus).json(responseBody);
+    } catch (err) {
+      sendError(res, err);
+    } finally {
+      // Always close the database session
+      await session.endSession();
+    }
+  }
+);
+
+// IMPORTANT:
+// ---------- GET /api/parcels/track/:trackingId ----------
+// Public API: No login required
+
+router.get("/track/:trackingId", async (req: Request, res: Response) => {
+  try {
+    const trackingId = String(req.params.trackingId).trim();
+
+    if (!trackingId) {
+      res.status(400).json({
+        success: false,
+        message: "Tracking ID is required",
+      });
+      return;
+    }
+
+    // Find parcel using tracking ID
+    const parcel = await Parcel.findOne({ trackingId })
+      .select(
+        "trackingId status weightKg originBranchId destinationBranchId currentBranchId estimatedDeliveryDate createdAt"
+      )
+      .populate("originBranchId", "name district")
+      .populate("destinationBranchId", "name district")
+      .populate("currentBranchId", "name district")
+      .lean();
+
+    if (!parcel) {
+      res.status(404).json({
+        success: false,
+        message: "Parcel not found",
+      });
+      return;
+    }
+
+    // Get parcel tracking history
+    const events = await TrackingEvent.find({
+      parcelId: parcel._id,
+    })
+      .sort({ createdAt: 1 })
+      .select("status branchId note createdAt")
+      .populate("branchId", "name district")
+      .lean();
+
+    res.status(200).json({
+      success: true,
+      parcel,
+      events,
+    });
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+
 
 // EVERY route in this file: logged in, and role must be "customer"
 router.use(verifyAuth, requireRole("customer"));

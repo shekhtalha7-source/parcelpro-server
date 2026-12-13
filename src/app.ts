@@ -6,6 +6,8 @@ import branchRoute from "./routes/branch.js";
 import adminRoutes from "./routes/admin.js";
 import publicRoutes from "./routes/public.js";
 import parcelRoutes from "./routes/parcel.js";
+import operatorParcelRoutes from "./routes/operatorParcel.js";
+
 
 // Express Application তৈরি
 const app: Application = express();
@@ -52,6 +54,6 @@ app.use("/api/branches", branchRoute);
 app.use("/api/admin", adminRoutes);
 app.use("/api/public", publicRoutes);
 app.use("/api/parcels", parcelRoutes);
-
+app.use("/api/operator/parcels", operatorParcelRoutes);
 // Export
 export default app;
