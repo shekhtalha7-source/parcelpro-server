@@ -9,7 +9,7 @@ import {
   verifyAuth,
   requireRole,
 } from "../middlewares/auth.middleware.js";
-
+import User from "../models/User.js";
 import Branch from "../models/Branch.js";
 import type { IBranch } from "../models/Branch.js";
 
@@ -176,5 +176,227 @@ router.patch(
     }
   }
 );
+
+
+// GET: Show all customers for Admin
+router.get("/customers", async (req, res) => {
+  try {
+    const customers = await User.find({
+      role: "customer",
+      status: { $nin: ["suspended", "deactivated"] },
+    })
+      .select("name email phone role status")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    return res.status(200).json({
+      success: true,
+      customers,
+    });
+  } catch (error) {
+    console.error("Customer list error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to load customers",
+    });
+  }
+});
+
+
+
+
+
+/*
+  GET: Show all operators, including suspended operators
+*/
+router.get("/operators", async (req, res) => {
+  try {
+    const operators = await User.find({
+      role: "operator",
+    })
+      .select("name email phone role status branchId")
+      .sort({ name: 1 })
+      .lean();
+
+    return res.status(200).json({
+      success: true,
+      operators,
+    });
+  } catch (error) {
+    console.error("Operator list error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to load operators",
+    });
+  }
+});
+
+
+/*
+  PATCH: Suspend or reactivate an operator
+*/
+router.patch("/users/:id/status", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status } = req.body;
+
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid user ID",
+      });
+    }
+
+    if (!["active", "suspended"].includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: "Status must be active or suspended",
+      });
+    }
+
+    const user = await User.findById(id);
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found",
+      });
+    }
+
+    if (user.role !== "operator") {
+      return res.status(400).json({
+        success: false,
+        message: "Only operators can be suspended or reactivated here",
+      });
+    }
+
+    user.status = status;
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      message:
+        status === "suspended"
+          ? "Operator suspended successfully"
+          : "Operator reactivated successfully",
+      operator: {
+        _id: user._id,
+        name: user.name,
+        role: user.role,
+        status: user.status,
+        branchId: user.branchId,
+      },
+    });
+  } catch (error) {
+    console.error("Operator status update error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to update operator status",
+    });
+  }
+});
+
+
+/*
+  PATCH: Convert operator to customer
+  or assign a customer as operator
+*/
+router.patch("/users/:id/role", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { role, branchId } = req.body;
+
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid user ID",
+      });
+    }
+
+    if (!["customer", "operator"].includes(role)) {
+      return res.status(400).json({
+        success: false,
+        message: "Role must be customer or operator",
+      });
+    }
+
+    const user = await User.findById(id);
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found",
+      });
+    }
+
+    // Do not allow this route to change admin accounts
+    if (user.role === "admin") {
+      return res.status(403).json({
+        success: false,
+        message: "Admin role cannot be changed here",
+      });
+    }
+
+    if (user.status === "suspended" || user.status === "deactivated") {
+      return res.status(400).json({
+        success: false,
+        message: "Reactivate this user before changing their role",
+      });
+    }
+
+    if (role === "operator") {
+      if (!branchId || !isValidObjectId(branchId)) {
+        return res.status(400).json({
+          success: false,
+          message: "A valid branch ID is required",
+        });
+      }
+
+      const branch = await Branch.findOne({
+        _id: branchId,
+        isActive: true,
+      });
+
+      if (!branch) {
+        return res.status(404).json({
+          success: false,
+          message: "Active branch not found",
+        });
+      }
+
+      user.role = "operator";
+      user.branchId = String(branch._id);
+    } else {
+      user.role = "customer";
+      user.branchId = "";
+    }
+
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      message: `User role changed to ${role}`,
+      user: {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        status: user.status,
+        branchId: user.branchId,
+      },
+    });
+  } catch (error) {
+    console.error("User role update error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to update user role",
+    });
+  }
+});
+
 
 export default router;

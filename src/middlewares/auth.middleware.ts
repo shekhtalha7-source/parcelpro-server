@@ -78,7 +78,7 @@ export const verifyAuth = async (
     });
     return;
   }
-console.log("JWT USER ID:", userId);
+
   // 3. Find user and check account status
   try {
   const user = await User.findOne({
