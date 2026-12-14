@@ -13,13 +13,15 @@ import operatorParcelRoutes from "./routes/operatorParcel.js";
 const app: Application = express();
 
 // Frontend-এর সঙ্গে যোগাযোগের অনুমতি
-const allowedOrigin = (
-  process.env.CLIENT_URL || "http://localhost:3000"
-).replace(/\/$/, "");
+const allowedOrigins = [
+  "http://localhost:3000",
+  "https://parcelpro-client-five.vercel.app",
+  process.env.CLIENT_URL?.replace(/\/$/, ""),
+].filter((origin): origin is string => Boolean(origin));
 
 app.use(
   cors({
-    origin: allowedOrigin,
+    origin: allowedOrigins,
     credentials: true,
   })
 );
