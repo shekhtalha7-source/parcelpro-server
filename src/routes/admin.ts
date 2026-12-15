@@ -179,19 +179,70 @@ router.patch(
 
 
 // GET: Show all customers for Admin
+
+// GET: All customers with search and pagination
 router.get("/customers", async (req, res) => {
   try {
-    const customers = await User.find({
-      role: "customer",
-      status: { $nin: ["suspended", "deactivated"] },
-    })
-      .select("name email phone role status")
-      .sort({ createdAt: -1 })
-      .lean();
+    // 1. Get page and limit from URL
+    const page = Math.max(
+      1,
+      Number(req.query.page) || 1
+    );
 
+    const limit = Math.min(
+      50,
+      Math.max(1, Number(req.query.limit) || 10)
+    );
+
+    // 2. Get search text
+    const search =
+      typeof req.query.q === "string"
+        ? req.query.q.trim()
+        : "";
+
+    // 3. Create database filter
+    const filter: Record<string, unknown> = {
+      role: "customer",
+    };
+
+    // 4. Search by name, email or phone
+    if (search) {
+      const safeSearch = search.replace(
+        /[.*+?^${}()|[\]\\]/g,
+        "\\$&"
+      );
+
+      const searchRegex = new RegExp(safeSearch, "i");
+
+      filter.$or = [
+        { name: searchRegex },
+        { email: searchRegex },
+        { phone: searchRegex },
+      ];
+    }
+
+    // 5. Get customers and total count together
+    const [customers, total] = await Promise.all([
+      User.find(filter)
+        .select("name email phone role status branchId")
+        .sort({ _id: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+
+      User.countDocuments(filter),
+    ]);
+
+    // 6. Send response
     return res.status(200).json({
       success: true,
       customers,
+      pagination: {
+        page,
+        limit,
+        total,
+        pages: Math.ceil(total / limit),
+      },
     });
   } catch (error) {
     console.error("Customer list error:", error);
