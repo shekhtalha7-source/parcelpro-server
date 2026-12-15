@@ -1,18 +1,28 @@
-import User from "../models/User.js"; // path may be different in your project
+import User from "../models/User.js";
 
-export async function ensureOwner() {
-  const email = process.env.OWNER_EMAIL?.toLowerCase();
+let ownerChecked = false;
+
+export async function ensureOwner(): Promise<void> {
+  if (ownerChecked) return;
+
+  const email = process.env.OWNER_EMAIL?.trim().toLowerCase();
   if (!email) return;
 
   // If an owner already exists, stop. Nobody can steal ownership.
-  const existing = await User.findOne({ isOwner: true });
-  if (existing) return;
+  const existingOwner = await User.findOne({ isOwner: true });
+  if (existingOwner) {
+    ownerChecked = true;
+    return;
+  }
 
+  // The owner must register on the website first
   const user = await User.findOne({ email });
-  if (!user) return; // you must register on the website first
+  if (!user) return;
 
   user.role = "admin";
   user.isOwner = true;
   await user.save();
+
+  ownerChecked = true;
   console.log("Owner set:", email);
 }

@@ -1,44 +1,80 @@
 import { Router } from "express";
+import type { Request, Response, NextFunction } from "express";
 import User from "../models/User.js";
-// import your existing login-check middleware here (name may differ)
-// import { auth } from "../middleware/auth";
+import { verifyAuth } from "../middlewares/auth.middleware.js";
+import type { AuthRequest } from "../middlewares/auth.middleware.js";
 
 const router = Router();
 
-const requireOwner = (req: any, res: any, next: any) => {
-  if (!req.user?.isOwner) {
-    return res.status(403).json({ message: "Owner only" });
+// Only the owner can pass
+const requireOwner = (req: Request, res: Response, next: NextFunction): void => {
+  const currentUser = (req as AuthRequest).user;
+  if (!currentUser?.isOwner) {
+    res.status(403).json({ success: false, message: "Owner only" });
+    return;
   }
   next();
 };
 
-router.patch("/users/:id/make-admin", /* auth, */ requireOwner, async (req, res) => {
+// Every route below: 1) must be logged in  2) must be owner
+router.use(verifyAuth, requireOwner);
+
+// List all admins
+router.get("/admins", async (_req, res) => {
+  const admins = await User.find({ role: "admin" }).select("name email isOwner");
+  res.json({ success: true, admins });
+});
+
+// Make someone an admin
+router.patch("/users/:id/make-admin", async (req, res) => {
   const user = await User.findById(req.params.id);
-  if (!user) return res.status(404).json({ message: "User not found" });
+  if (!user) {
+    res.status(404).json({ success: false, message: "User not found" });
+    return;
+  }
   user.role = "admin";
   await user.save();
-  res.json({ message: "User is now admin" });
+  res.json({ success: true, message: "User is now admin" });
 });
 
-router.patch("/users/:id/remove-admin", /* auth, */ requireOwner, async (req, res) => {
+// Remove admin rights
+router.patch("/users/:id/remove-admin", async (req, res) => {
   const user = await User.findById(req.params.id);
-  if (!user) return res.status(404).json({ message: "User not found" });
-  if (user.isOwner) return res.status(400).json({ message: "Cannot demote owner" });
+  if (!user) {
+    res.status(404).json({ success: false, message: "User not found" });
+    return;
+  }
+  if (user.isOwner) {
+    res.status(400).json({ success: false, message: "Cannot demote the owner" });
+    return;
+  }
   user.role = "customer";
   await user.save();
-  res.json({ message: "Admin removed" });
+  res.json({ success: true, message: "Admin removed" });
 });
 
-router.post("/transfer", /* auth, */ requireOwner, async (req: any, res) => {
+// Transfer ownership
+router.post("/transfer", async (req, res) => {
+  const currentUser = (req as AuthRequest).user!;
   const newOwner = await User.findById(req.body.newOwnerId);
-  if (!newOwner) return res.status(404).json({ message: "User not found" });
+
+  if (!newOwner) {
+    res.status(404).json({ success: false, message: "User not found" });
+    return;
+  }
+  if (newOwner.id === currentUser._id) {
+    res.status(400).json({ success: false, message: "You are already the owner" });
+    return;
+  }
 
   newOwner.role = "admin";
   newOwner.isOwner = true;
   await newOwner.save();
 
-  await User.updateOne({ _id: req.user._id }, { isOwner: false });
-  res.json({ message: "Ownership transferred" });
+  currentUser.isOwner = false; // old owner stays a normal admin
+  await currentUser.save();
+
+  res.json({ success: true, message: "Ownership transferred" });
 });
 
 export default router;
