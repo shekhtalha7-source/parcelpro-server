@@ -13,6 +13,7 @@ export interface IUser extends Document {
   role: UserRole;
   status: UserStatus;
   branchId?: string;
+    isOwner: boolean;
 }
 
 // User schema
@@ -29,6 +30,7 @@ const userSchema = new Schema<IUser>(
       enum: ["customer", "operator", "admin"],
       default: "customer",
     },
+    isOwner: { type: Boolean, default: false },   
 
     status: {
       type: String,

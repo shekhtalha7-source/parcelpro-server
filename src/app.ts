@@ -7,6 +7,7 @@ import adminRoutes from "./routes/admin.js";
 import publicRoutes from "./routes/public.js";
 import parcelRoutes from "./routes/parcel.js";
 import operatorParcelRoutes from "./routes/operatorParcel.js";
+import ownerRouter from "./routes/owner.js";
 
 
 // Express Application তৈরি
@@ -57,5 +58,6 @@ app.use("/api/admin", adminRoutes);
 app.use("/api/public", publicRoutes);
 app.use("/api/parcels", parcelRoutes);
 app.use("/api/operator/parcels", operatorParcelRoutes);
+app.use("/api/owner", ownerRouter);
 // Export
 export default app;
