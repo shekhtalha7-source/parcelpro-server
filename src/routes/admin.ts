@@ -12,6 +12,9 @@ import {
 import User from "../models/User.js";
 import Branch from "../models/Branch.js";
 import type { IBranch } from "../models/Branch.js";
+import Parcel, { PARCEL_STATUSES } from "../models/Parcel.js";
+import TrackingEvent from "../models/TrackingEvent.js";
+
 
 import { sendError } from "../utils/sendError.js";
 
@@ -460,6 +463,80 @@ router.patch("/users/:id/role", async (req, res) => {
     });
   }
 });
+
+// GET: Admin Dashboard Overview
+router.get(
+  "/overview",
+  async (req: Request, res: Response) => {
+    try {
+      // 1. Count users, branches and parcels
+      const [
+        totalCustomers,
+        totalOperators,
+        totalBranches,
+        activeBranches,
+        totalParcels,
+        parcelStatusCounts,
+        recentActivities,
+      ] = await Promise.all([
+        User.countDocuments({ role: "customer" }),
+
+        User.countDocuments({ role: "operator" }),
+
+        Branch.countDocuments(),
+
+        Branch.countDocuments({ isActive: true }),
+
+        Parcel.countDocuments(),
+
+        // Count parcels for every available status
+        Promise.all(
+          PARCEL_STATUSES.map(async (status) => ({
+            status,
+            count: await Parcel.countDocuments({ status }),
+          }))
+        ),
+
+        // Get the latest 8 tracking activities
+        TrackingEvent.find()
+          .sort({ createdAt: -1 })
+          .limit(8)
+          .select("parcelId status branchId note actorRole createdAt")
+          .populate("parcelId", "trackingId")
+          .populate("branchId", "name district")
+          .lean(),
+      ]);
+
+      // 2. Convert status counts into an easy-to-use object
+      const parcelStatuses = Object.fromEntries(
+        parcelStatusCounts.map((item) => [
+          item.status,
+          item.count,
+        ])
+      );
+
+      // 3. Send dashboard data to frontend
+      return res.status(200).json({
+        success: true,
+
+        overview: {
+          totalCustomers,
+          totalOperators,
+          totalBranches,
+          activeBranches,
+          totalParcels,
+
+          parcelStatuses,
+
+          recentActivities,
+        },
+      });
+    } catch (error) {
+      console.error("Admin overview error:", error);
+      return sendError(res, error);
+    }
+  }
+);
 
 
 export default router;
