@@ -285,14 +285,15 @@ router.get("/operators", async (req, res) => {
 });
 
 
-/*
-  PATCH: Suspend or reactivate an operator
-*/
+
+// PATCH: Suspend or Reactivate a customer or operator
 router.patch("/users/:id/status", async (req, res) => {
   try {
+    // 1. Get ID and new status
     const { id } = req.params;
     const { status } = req.body;
 
+    // 2. Validate MongoDB ID
     if (!isValidObjectId(id)) {
       return res.status(400).json({
         success: false,
@@ -300,6 +301,7 @@ router.patch("/users/:id/status", async (req, res) => {
       });
     }
 
+    // 3. Allow only active or suspended
     if (!["active", "suspended"].includes(status)) {
       return res.status(400).json({
         success: false,
@@ -307,6 +309,7 @@ router.patch("/users/:id/status", async (req, res) => {
       });
     }
 
+    // 4. Find the user
     const user = await User.findById(id);
 
     if (!user) {
@@ -316,36 +319,45 @@ router.patch("/users/:id/status", async (req, res) => {
       });
     }
 
-    if (user.role !== "operator") {
-      return res.status(400).json({
+    // 5. Do not change admin status here
+    if (user.role === "admin") {
+      return res.status(403).json({
         success: false,
-        message: "Only operators can be suspended or reactivated here",
+        message: "Admin status cannot be changed here",
       });
     }
 
+    // 6. Allow only customer and operator
+    if (!["customer", "operator"].includes(user.role)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid user role",
+      });
+    }
+
+    // 7. Update and save
     user.status = status;
     await user.save();
 
+    // 8. Send response
     return res.status(200).json({
       success: true,
-      message:
-        status === "suspended"
-          ? "Operator suspended successfully"
-          : "Operator reactivated successfully",
-      operator: {
+      message: `${user.role} ${status} successfully`,
+      user: {
         _id: user._id,
         name: user.name,
+        email: user.email,
         role: user.role,
         status: user.status,
         branchId: user.branchId,
       },
     });
   } catch (error) {
-    console.error("Operator status update error:", error);
+    console.error("User status update error:", error);
 
     return res.status(500).json({
       success: false,
-      message: "Failed to update operator status",
+      message: "Failed to update user status",
     });
   }
 });
