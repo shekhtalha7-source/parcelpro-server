@@ -288,6 +288,170 @@ router.get("/operators", async (req, res) => {
 });
 
 
+/*
+  GET: All parcels for Admin
+  Supports search, status filter and pagination
+*/
+
+router.get("/parcels", async (req, res) => {
+  try {
+    // 1. Get pagination values
+    const page = Math.max(
+      1,
+      Number(req.query.page) || 1
+    );
+
+    const limit = Math.min(
+      50,
+      Math.max(1, Number(req.query.limit) || 10)
+    );
+
+    // 2. Get search and status filter
+    const search =
+      typeof req.query.q === "string"
+        ? req.query.q.trim()
+        : "";
+
+    const status =
+      typeof req.query.status === "string"
+        ? req.query.status
+        : "";
+
+    // 3. Build database filter
+    const filter: Record<string, unknown> = {};
+
+    // Check whether requested status is valid
+    if (status) {
+      if (
+        !PARCEL_STATUSES.includes(
+          status as (typeof PARCEL_STATUSES)[number]
+        )
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid parcel status",
+        });
+      }
+
+      filter.status = status;
+    }
+
+    // 4. Search by tracking ID, sender or receiver
+    if (search) {
+      const safeSearch = search.replace(
+        /[.*+?^${}()|[\]\\]/g,
+        "\\$&"
+      );
+
+      const searchRegex = new RegExp(safeSearch, "i");
+
+      filter.$or = [
+        { trackingId: searchRegex },
+        { "sender.name": searchRegex },
+        { "sender.phone": searchRegex },
+        { "receiver.name": searchRegex },
+        { "receiver.phone": searchRegex },
+      ];
+    }
+
+    // 5. Get parcels and total count together
+    const [parcels, total] = await Promise.all([
+      Parcel.find(filter)
+        .populate(
+          "originBranchId",
+          "name district"
+        )
+        .populate(
+          "destinationBranchId",
+          "name district"
+        )
+        .populate(
+          "currentBranchId",
+          "name district"
+        )
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+
+      Parcel.countDocuments(filter),
+    ]);
+
+    // 6. Send response
+    return res.status(200).json({
+      success: true,
+      parcels,
+      pagination: {
+        page,
+        limit,
+        total,
+        pages: Math.ceil(total / limit),
+      },
+    });
+  } catch (error) {
+    console.error("Admin parcel list error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to load parcels",
+    });
+  }
+});
+
+// GET: View one parcel with complete tracking history
+
+router.get("/parcels/:id", async (req, res) => {
+  try {
+    // 1. Get parcel ID from URL
+    const { id } = req.params;
+
+    // 2. Check whether the ID is a valid MongoDB ObjectId
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid parcel ID",
+      });
+    }
+
+    // 3. Find the parcel and get branch information
+    const parcel = await Parcel.findById(id)
+      .populate("originBranchId", "name district")
+      .populate("destinationBranchId", "name district")
+      .populate("currentBranchId", "name district")
+      .lean();
+
+    // 4. If parcel does not exist
+    if (!parcel) {
+      return res.status(404).json({
+        success: false,
+        message: "Parcel not found",
+      });
+    }
+
+    // 5. Find all tracking events of this parcel
+    const trackingHistory = await TrackingEvent.find({
+      parcelId: parcel._id,
+    })
+      .populate("branchId", "name district")
+      .sort({ createdAt: 1 })
+      .lean();
+
+    // 6. Send parcel and tracking history
+    return res.status(200).json({
+      success: true,
+      parcel,
+      trackingHistory,
+    });
+  } catch (error) {
+    console.error("Admin parcel details error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to load parcel details",
+    });
+  }
+});
+
 
 // PATCH: Suspend or Reactivate a customer or operator
 router.patch("/users/:id/status", async (req, res) => {
