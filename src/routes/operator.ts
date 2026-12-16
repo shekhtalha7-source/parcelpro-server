@@ -44,41 +44,170 @@ router.get("/dashboard", async (req: Request, res: Response) => {
 });
 
 // ---------- GET /api/operator/parcels?view=booked|at-branch|incoming|destined ----------
+
+// ---------- GET /api/operator/parcels ----------
+
 router.get("/parcels", async (req: Request, res: Response) => {
   try {
     const b = myBranch(req);
+
     if (!b) {
       res.status(403).json(NO_BRANCH);
       return;
     }
 
-    const view = typeof req.query.view === "string" ? req.query.view : "at-branch";
+    // 1. Read query parameters
+    const view =
+      typeof req.query.view === "string"
+        ? req.query.view
+        : "at-branch";
 
-    // every filter below contains MY branch id. That is the isolation.
-    let filter: Record<string, unknown>;
-    if (view === "booked") {
-      filter = { originBranchId: b, status: "BOOKED" };
-    } else if (view === "incoming") {
-      filter = { destinationBranchId: b, status: "IN_TRANSIT" };
-    } else if (view === "destined") {
-      filter = { destinationBranchId: b, status: { $nin: ["DELIVERED", "CANCELLED"] } };
-    } else {
-      filter = { currentBranchId: b, status: { $in: AT_BRANCH } };
+    const q =
+      typeof req.query.q === "string"
+        ? req.query.q.trim().slice(0, 100)
+        : "";
+
+    const requestedStatus =
+      typeof req.query.status === "string"
+        ? req.query.status
+        : "";
+
+    // 2. Pagination values
+    const pageNumber = Number(req.query.page) || 1;
+    const limitNumber = Number(req.query.limit) || 10;
+
+    const page = Math.max(1, Math.floor(pageNumber));
+    const limit = Math.min(50, Math.max(1, Math.floor(limitNumber)));
+
+    const skip = (page - 1) * limit;
+
+    // 3. Allowed parcel statuses
+    const STATUSES = [
+      "BOOKED",
+      "RECEIVED_AT_ORIGIN",
+      "IN_TRANSIT",
+      "RECEIVED_AT_DESTINATION",
+      "OUT_FOR_DELIVERY",
+      "DELIVERED",
+      "FAILED",
+      "CANCELLED",
+    ];
+
+    if (requestedStatus && !STATUSES.includes(requestedStatus)) {
+      res.status(400).json({
+        success: false,
+        message: "Invalid parcel status",
+      });
+      return;
     }
 
+    // 4. Branch-based filter
+    let filter: Record<string, any>;
+
+    if (view === "booked") {
+      filter = {
+        originBranchId: b,
+        status: "BOOKED",
+      };
+    } else if (view === "incoming") {
+      filter = {
+        destinationBranchId: b,
+        status: "IN_TRANSIT",
+      };
+    } else if (view === "destined") {
+      filter = {
+        destinationBranchId: b,
+        status: { $nin: ["DELIVERED", "CANCELLED"] },
+      };
+    } else if (view === "out-for-delivery") {
+      filter = {
+        destinationBranchId: b,
+        status: "OUT_FOR_DELIVERY",
+      };
+    } else if (view === "at-branch") {
+      filter = {
+        currentBranchId: b,
+        status: { $in: AT_BRANCH },
+      };
+    } else {
+      res.status(400).json({
+        success: false,
+        message: "Invalid parcel view",
+      });
+      return;
+    }
+
+    // 5. Additional status filter
+    if (requestedStatus) {
+      if (view === "booked" && requestedStatus !== "BOOKED") {
+        filter.status = { $in: [] };
+      } else if (
+        view === "incoming" &&
+        requestedStatus !== "IN_TRANSIT"
+      ) {
+        filter.status = { $in: [] };
+      } else if (
+        view === "out-for-delivery" &&
+        requestedStatus !== "OUT_FOR_DELIVERY"
+      ) {
+        filter.status = { $in: [] };
+      } else if (view === "at-branch") {
+        if (!AT_BRANCH.includes(requestedStatus)) {
+          filter.status = { $in: [] };
+        } else {
+          filter.status = requestedStatus;
+        }
+      } else if (view === "destined") {
+        filter.status = requestedStatus;
+      } else {
+        filter.status = requestedStatus;
+      }
+    }
+
+    // 6. Search tracking ID, sender, receiver and phone
+    if (q) {
+      const safeQuery = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const searchRegex = new RegExp(safeQuery, "i");
+
+      filter.$or = [
+        { trackingId: searchRegex },
+        { "sender.name": searchRegex },
+        { "receiver.name": searchRegex },
+        { "receiver.phone": searchRegex },
+      ];
+    }
+
+    // 7. Get total matching parcels
+    const total = await Parcel.countDocuments(filter);
+
+    // 8. Get current page parcels
     const parcels = await Parcel.find(filter)
       .sort({ createdAt: -1 })
-      .limit(50)
-      .select("trackingId status paymentType paymentStatus codAmountDue weightKg receiver originBranchId destinationBranchId createdAt")
+      .skip(skip)
+      .limit(limit)
+      .select(
+        "trackingId status paymentType paymentStatus codAmountDue weightKg deliveryCharge sender receiver originBranchId destinationBranchId createdAt"
+      )
       .populate("originBranchId", "name district")
       .populate("destinationBranchId", "name district")
       .lean();
 
-    res.status(200).json({ success: true, parcels });
+    // 9. Send response
+    res.status(200).json({
+      success: true,
+      parcels,
+      pagination: {
+        page,
+        limit,
+        total,
+        pages: Math.ceil(total / limit),
+      },
+    });
   } catch (err) {
     sendError(res, err);
   }
 });
+
 
 // ---------- GET /api/operator/parcels/:id  -> one parcel + its timeline ----------
 router.get("/parcels/:id", async (req: Request, res: Response) => {
@@ -117,5 +246,496 @@ router.get("/parcels/:id", async (req: Request, res: Response) => {
     sendError(res, err);
   }
 });
+
+
+// Dispatch parcel from origin branch
+router.post(
+  "/parcels/:id/dispatch",
+  async (req: Request, res: Response) => {
+    try {
+      const branchId = myBranch(req);
+
+      if (!branchId) {
+        res.status(403).json(NO_BRANCH);
+        return;
+      }
+
+      const id = String(req.params.id);
+
+      if (!isValidObjectId(id)) {
+        res.status(404).json({
+          success: false,
+          message: "Parcel not found",
+        });
+        return;
+      }
+
+      // Find a parcel received at this operator's branch
+      const parcel = await Parcel.findOne({
+        _id: id,
+        originBranchId: branchId,
+        currentBranchId: branchId,
+        status: "RECEIVED_AT_ORIGIN",
+      });
+
+      if (!parcel) {
+        res.status(400).json({
+          success: false,
+          message: "This parcel cannot be dispatched",
+        });
+        return;
+      }
+
+      // Change parcel status
+      parcel.status = "IN_TRANSIT";
+
+      await parcel.save();
+
+      // Save tracking history
+      await TrackingEvent.create({
+        parcelId: parcel._id,
+        status: "IN_TRANSIT",
+        branchId,
+        note: "Parcel dispatched from origin branch",
+        actorRole: "operator",
+      });
+
+      res.status(200).json({
+        success: true,
+        message: "Parcel dispatched successfully",
+        parcel,
+      });
+    } catch (error) {
+      sendError(res, error);
+    }
+  }
+);
+
+
+router.post(
+  "/parcels/:id/receive",
+  async (req: Request, res: Response) => {
+    try {
+      const branchId = myBranch(req);
+
+      if (!branchId) {
+        res.status(403).json(NO_BRANCH);
+        return;
+      }
+
+      const id = String(req.params.id);
+
+      if (!isValidObjectId(id)) {
+        res.status(404).json({
+          success: false,
+          message: "Parcel not found",
+        });
+        return;
+      }
+
+      // Find a parcel that can be received at this branch
+      const parcel = await Parcel.findOne({
+        _id: id,
+        $or: [
+          {
+            originBranchId: branchId,
+            status: "BOOKED",
+          },
+          {
+            destinationBranchId: branchId,
+            status: "IN_TRANSIT",
+          },
+        ],
+      });
+
+      if (!parcel) {
+        res.status(400).json({
+          success: false,
+          message: "This parcel cannot be received at your branch",
+        });
+        return;
+      }
+
+      // Decide the next status
+      const nextStatus =
+        parcel.status === "BOOKED"
+          ? "RECEIVED_AT_ORIGIN"
+          : "RECEIVED_AT_DESTINATION";
+
+      // Update parcel
+      parcel.status = nextStatus;
+      parcel.currentBranchId = branchId;
+
+      await parcel.save();
+
+      // Add a new tracking history record
+      await TrackingEvent.create({
+        parcelId: parcel._id,
+        status: nextStatus,
+        branchId,
+        note:
+          nextStatus === "RECEIVED_AT_ORIGIN"
+            ? "Parcel received at origin branch"
+            : "Parcel received at destination branch",
+        actorRole: "operator",
+      });
+
+      res.status(200).json({
+        success: true,
+        message: "Parcel received successfully",
+        parcel,
+      });
+    } catch (error) {
+      sendError(res, error);
+    }
+  }
+);
+
+// Mark parcel as Out for Delivery
+router.post(
+  "/parcels/:id/out-for-delivery",
+  async (req: Request, res: Response) => {
+    try {
+      const branchId = myBranch(req);
+
+      if (!branchId) {
+        res.status(403).json(NO_BRANCH);
+        return;
+      }
+
+      const id = String(req.params.id);
+
+      if (!isValidObjectId(id)) {
+        res.status(404).json({
+          success: false,
+          message: "Parcel not found",
+        });
+        return;
+      }
+
+      // Find parcel received at this destination branch
+      const parcel = await Parcel.findOne({
+        _id: id,
+        destinationBranchId: branchId,
+        currentBranchId: branchId,
+        status: "RECEIVED_AT_DESTINATION",
+      });
+
+      if (!parcel) {
+        res.status(400).json({
+          success: false,
+          message: "This parcel is not ready for delivery",
+        });
+        return;
+      }
+
+      // Change parcel status
+      parcel.status = "OUT_FOR_DELIVERY";
+
+      await parcel.save();
+
+      // Add tracking history
+      await TrackingEvent.create({
+        parcelId: parcel._id,
+        status: "OUT_FOR_DELIVERY",
+        branchId,
+        note: "Parcel is out for delivery",
+        actorRole: "operator",
+      });
+
+      res.status(200).json({
+        success: true,
+        message: "Parcel is out for delivery",
+        parcel,
+      });
+    } catch (error) {
+      sendError(res, error);
+    }
+  }
+);
+
+
+// Deliver parcel
+router.post(
+  "/parcels/:id/deliver",
+  async (req: Request, res: Response) => {
+    try {
+      const branchId = myBranch(req);
+
+      if (!branchId) {
+        res.status(403).json(NO_BRANCH);
+        return;
+      }
+
+      const id = String(req.params.id);
+
+      if (!isValidObjectId(id)) {
+        res.status(404).json({
+          success: false,
+          message: "Parcel not found",
+        });
+        return;
+      }
+
+      // Find parcel assigned to this destination branch
+      const parcel = await Parcel.findOne({
+        _id: id,
+        destinationBranchId: branchId,
+        currentBranchId: branchId,
+        status: "OUT_FOR_DELIVERY",
+      });
+
+      if (!parcel) {
+        res.status(400).json({
+          success: false,
+          message: "This parcel is not ready for delivery",
+        });
+        return;
+      }
+
+      // PREPAID payment must already be completed
+      if (
+        parcel.paymentType === "PREPAID" &&
+        parcel.paymentStatus !== "PAID"
+      ) {
+        res.status(400).json({
+          success: false,
+          message: "Prepaid payment has not been completed",
+        });
+        return;
+      }
+
+      // COD payment must be collected during delivery
+      if (parcel.paymentType === "COD") {
+        if (parcel.paymentStatus !== "COD_PENDING") {
+          res.status(400).json({
+            success: false,
+            message: "COD payment is not pending",
+          });
+          return;
+        }
+
+        // Record the full COD amount due as collected
+        parcel.codCollectedAmount = parcel.codAmountDue;
+        parcel.codCollectedAt = new Date();
+
+        // Store the logged-in operator's ID.
+        // This assumes AuthRequest.user has an "id" field.
+        parcel.codCollectedBy = String(
+          (req as AuthRequest).user!._id
+        );
+
+        parcel.paymentStatus = "COD_COLLECTED";
+      }
+
+      // Mark parcel as delivered
+      parcel.status = "DELIVERED";
+
+      await parcel.save();
+
+      // Add delivery history
+      await TrackingEvent.create({
+        parcelId: parcel._id,
+        status: "DELIVERED",
+        branchId,
+        note:
+          parcel.paymentType === "COD"
+            ? "Parcel delivered and COD payment collected"
+            : "Parcel delivered successfully",
+        actorRole: "operator",
+      });
+
+      res.status(200).json({
+        success: true,
+        message: "Parcel delivered successfully",
+        parcel,
+      });
+    } catch (error) {
+      sendError(res, error);
+    }
+  }
+);
+
+// Deliver parcel
+router.post(
+  "/parcels/:id/deliver",
+  async (req: Request, res: Response) => {
+    try {
+      const branchId = myBranch(req);
+
+      if (!branchId) {
+        res.status(403).json(NO_BRANCH);
+        return;
+      }
+
+      const id = String(req.params.id);
+
+      if (!isValidObjectId(id)) {
+        res.status(404).json({
+          success: false,
+          message: "Parcel not found",
+        });
+        return;
+      }
+
+      // Find parcel assigned to this destination branch
+      const parcel = await Parcel.findOne({
+        _id: id,
+        destinationBranchId: branchId,
+        currentBranchId: branchId,
+        status: "OUT_FOR_DELIVERY",
+      });
+
+      if (!parcel) {
+        res.status(400).json({
+          success: false,
+          message: "This parcel is not ready for delivery",
+        });
+        return;
+      }
+
+      // PREPAID payment must already be completed
+      if (
+        parcel.paymentType === "PREPAID" &&
+        parcel.paymentStatus !== "PAID"
+      ) {
+        res.status(400).json({
+          success: false,
+          message: "Prepaid payment has not been completed",
+        });
+        return;
+      }
+
+      // COD payment must be collected during delivery
+      if (parcel.paymentType === "COD") {
+        if (parcel.paymentStatus !== "COD_PENDING") {
+          res.status(400).json({
+            success: false,
+            message: "COD payment is not pending",
+          });
+          return;
+        }
+
+        // Record the full COD amount due as collected
+        parcel.codCollectedAmount = parcel.codAmountDue;
+        parcel.codCollectedAt = new Date();
+
+        // Store the logged-in operator's ID.
+        // This assumes AuthRequest.user has an "id" field.
+        parcel.codCollectedBy = String(
+          (req as AuthRequest).user!._id
+        );
+
+        parcel.paymentStatus = "COD_COLLECTED";
+      }
+
+      // Mark parcel as delivered
+      parcel.status = "DELIVERED";
+
+      await parcel.save();
+
+      // Add delivery history
+      await TrackingEvent.create({
+        parcelId: parcel._id,
+        status: "DELIVERED",
+        branchId,
+        note:
+          parcel.paymentType === "COD"
+            ? "Parcel delivered and COD payment collected"
+            : "Parcel delivered successfully",
+        actorRole: "operator",
+      });
+
+      res.status(200).json({
+        success: true,
+        message: "Parcel delivered successfully",
+        parcel,
+      });
+    } catch (error) {
+      sendError(res, error);
+    }
+  }
+);
+
+router.post(
+  "/parcels/:id/fail",
+  async (req: Request, res: Response) => {
+    try {
+      const branchId = myBranch(req);
+
+      if (!branchId) {
+        res.status(403).json(NO_BRANCH);
+        return;
+      }
+
+      const id = String(req.params.id);
+
+      if (!isValidObjectId(id)) {
+        res.status(404).json({
+          success: false,
+          message: "Parcel not found",
+        });
+        return;
+      }
+
+      // Get failure reason from frontend
+      const reason =
+        typeof req.body.reason === "string"
+          ? req.body.reason.trim()
+          : "";
+
+      if (reason.length < 3 || reason.length > 300) {
+        res.status(400).json({
+          success: false,
+          message: "Reason must be between 3 and 300 characters",
+        });
+        return;
+      }
+
+      // Find parcel currently out for delivery
+      const parcel = await Parcel.findOne({
+        _id: id,
+        destinationBranchId: branchId,
+        currentBranchId: branchId,
+        status: "OUT_FOR_DELIVERY",
+      });
+
+      if (!parcel) {
+        res.status(400).json({
+          success: false,
+          message: "This parcel cannot be marked as failed",
+        });
+        return;
+      }
+
+      // Update failure information
+      parcel.status = "FAILED";
+      parcel.failedReason = reason;
+      parcel.attemptCount += 1;
+
+      await parcel.save();
+
+      // Save tracking history
+      await TrackingEvent.create({
+        parcelId: parcel._id,
+        status: "FAILED",
+        branchId,
+        note: reason,
+        actorRole: "operator",
+      });
+
+      res.status(200).json({
+        success: true,
+        message: "Delivery marked as failed",
+        parcel,
+      });
+    } catch (error) {
+      sendError(res, error);
+    }
+  }
+);
+
+
+
 
 export default router;
