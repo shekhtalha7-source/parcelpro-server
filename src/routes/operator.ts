@@ -735,6 +735,71 @@ router.post(
   }
 );
 
+router.post(
+  "/parcels/:id/retry",
+  async (req: Request, res: Response) => {
+    try {
+      const branchId = myBranch(req);
+
+      if (!branchId) {
+        res.status(403).json(NO_BRANCH);
+        return;
+      }
+
+      const id = String(req.params.id);
+
+      if (!isValidObjectId(id)) {
+        res.status(404).json({
+          success: false,
+          message: "Parcel not found",
+        });
+        return;
+      }
+
+      // Find failed parcel at this destination branch
+      const parcel = await Parcel.findOne({
+        _id: id,
+        destinationBranchId: branchId,
+        currentBranchId: branchId,
+        status: "FAILED",
+      });
+
+      if (!parcel) {
+        res.status(400).json({
+          success: false,
+          message: "This parcel cannot be retried at your branch",
+        });
+        return;
+      }
+
+      // Start delivery again
+      parcel.status = "OUT_FOR_DELIVERY";
+
+      // Clear the previous failure reason
+      parcel.failedReason = undefined;
+
+      await parcel.save();
+
+      // Add a new tracking event
+      await TrackingEvent.create({
+        parcelId: parcel._id,
+        status: "OUT_FOR_DELIVERY",
+        branchId,
+        note: "Delivery retry started",
+        actorRole: "operator",
+      });
+
+      res.status(200).json({
+        success: true,
+        message: "Parcel is ready for delivery again",
+        parcel,
+      });
+    } catch (error) {
+      sendError(res, error);
+    }
+  }
+);
+
 
 
 

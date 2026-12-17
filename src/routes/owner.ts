@@ -62,7 +62,7 @@ router.post("/transfer", async (req, res) => {
     res.status(404).json({ success: false, message: "User not found" });
     return;
   }
-  if (newOwner.id === currentUser._id) {
+  if (newOwner.id === String(currentUser._id)) {
     res.status(400).json({ success: false, message: "You are already the owner" });
     return;
   }
@@ -71,8 +71,8 @@ router.post("/transfer", async (req, res) => {
   newOwner.isOwner = true;
   await newOwner.save();
 
-  currentUser.isOwner = false; // old owner stays a normal admin
-  await currentUser.save();
+  // old owner stays a normal admin
+  await User.findByIdAndUpdate(currentUser._id, { isOwner: false });
 
   res.json({ success: true, message: "Ownership transferred" });
 });
