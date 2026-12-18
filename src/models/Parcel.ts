@@ -50,7 +50,7 @@ const parcelSchema = new Schema<IParcel>(
     originBranchId: { type: Schema.Types.ObjectId, ref: "Branch", required: true, index: true },
     destinationBranchId: { type: Schema.Types.ObjectId, ref: "Branch", required: true, index: true },
     currentBranchId: { type: Schema.Types.ObjectId, ref: "Branch", required: true, index: true },
-    sender: {...person, city: { type: String, required: true, trim: true }}, // private: never shown publicly
+    sender: {...person, city: { type: String,  trim: true }}, // private: never shown publicly
     receiver: { ...person, area: { type: String, default: "" } },
     weightKg: { type: Number, required: true, min: 0.01 },
     description: { type: String, default: "" },
