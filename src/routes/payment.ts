@@ -394,8 +394,10 @@ const verifySSLPayment = async (
   // STEP 10: Update Payment and Parcel together
   const session = await mongoose.startSession();
 
+   let finalResult: PaymentResult = "INVALID";
+   
   try {
-    let finalResult = "INVALID";
+   
 
     await session.withTransaction(async () => {
       // Check the payment again inside the transaction
@@ -449,11 +451,13 @@ const verifySSLPayment = async (
       finalResult = "PAID";
     });
 
-    return finalResult;
+    
   } finally {
     // Always close the database session
     await session.endSession();
   }
+ // Return the final payment result
+  return finalResult;
 };
 /* ---------------------------------------------------------
    PART E: SUCCESS CALLBACK

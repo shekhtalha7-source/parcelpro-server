@@ -18,7 +18,7 @@ export interface IParcel extends Document {
   originBranchId: Types.ObjectId;
   destinationBranchId: Types.ObjectId;
   currentBranchId: Types.ObjectId;
-  sender: { name: string; phone: string; address: string };
+  sender: { name: string; phone: string; address: string ; city: string; };
   receiver: { name: string; phone: string; address: string; area?: string };
   weightKg: number;
   description?: string;

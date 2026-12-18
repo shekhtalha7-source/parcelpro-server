@@ -21,10 +21,10 @@ export interface IPayment extends Document {
   bankTranId?: string;
   gatewayStatus?: string;
   rawResponse?: unknown;
+  sessionkey?: string;
 
   createdAt: Date;
   paidAt?: Date;
-  sessionkey?: string;
 }
 
 // Payment Schema
@@ -35,9 +35,6 @@ const paymentSchema = new Schema<IPayment>(
       ref: "Parcel",
       required: true,
       index: true,
-      sessionkey: {
-  type: String,
-},
     },
 
     customerId: {
@@ -86,6 +83,10 @@ const paymentSchema = new Schema<IPayment>(
 
     rawResponse: {
       type: Schema.Types.Mixed,
+    },
+
+    sessionkey: {
+      type: String,
     },
 
     paidAt: {
