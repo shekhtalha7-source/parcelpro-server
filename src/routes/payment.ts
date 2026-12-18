@@ -301,7 +301,7 @@ router.post(
 const verifySSLPayment = async (
   tranId: string,
   valId: string
-): Promise<string> => {
+): Promise<PaymentResult> => {
   // STEP 1: Get our SSLCommerz credentials
   const storeId = process.env.SSL_STORE_ID;
   const storePassword = process.env.SSL_STORE_PASSWORD;
@@ -462,9 +462,10 @@ const verifySSLPayment = async (
    We still verify payment with SSLCommerz.
 ---------------------------------------------------------- */
 
+
+
 router.post("/ssl/success", async (req: Request, res: Response) => {
   try {
-    // Get transaction information sent by SSLCommerz
     const tranId = String(req.body.tran_id || "");
     const valId = String(req.body.val_id || "");
 
@@ -473,33 +474,32 @@ router.post("/ssl/success", async (req: Request, res: Response) => {
       return;
     }
 
-    // Verify the transaction with SSLCommerz
+    // Verify payment directly with SSLCommerz.
     const result = await verifySSLPayment(tranId, valId);
 
-    const clientUrl = process.env.CLIENT_URL?.replace(/\/$/, "");
+    const clientUrl = getClientUrl();
 
-    if (!clientUrl) {
-      throw new Error("CLIENT_URL is missing");
-    }
-
-    // Send customer to the correct frontend page
+    // Payment successfully verified.
     if (result === "PAID" || result === "ALREADY_PAID") {
       res.redirect(
-        `${clientUrl}/payment/success?tranId=${encodeURIComponent(tranId)}`
+        `${clientUrl}/payment?status=success&tranId=${encodeURIComponent(tranId)}`
       );
       return;
     }
 
+    // Payment needs further review.
     if (result === "REVIEW") {
       res.redirect(
-        `${clientUrl}/payment/pending?tranId=${encodeURIComponent(tranId)}`
+        `${clientUrl}/payment?status=pending&tranId=${encodeURIComponent(tranId)}`
       );
       return;
     }
 
+    // Payment could not be verified.
     res.redirect(
-      `${clientUrl}/payment/failed?tranId=${encodeURIComponent(tranId)}`
+      `${clientUrl}/payment?status=failed&tranId=${encodeURIComponent(tranId)}`
     );
+
   } catch (error) {
     sendError(res, error);
   }
@@ -513,15 +513,15 @@ router.post("/ssl/success", async (req: Request, res: Response) => {
    We only redirect the customer to the failed page.
 ---------------------------------------------------------- */
 
+
+
 router.post("/ssl/fail", (req: Request, res: Response) => {
-  const clientUrl = process.env.CLIENT_URL?.replace(/\/$/, "");
+  const clientUrl = getClientUrl();
+  const tranId = String(req.body.tran_id || "");
 
-  if (!clientUrl) {
-    res.status(500).send("CLIENT_URL is missing");
-    return;
-  }
-
-  res.redirect(`${clientUrl}/payment/failed`);
+  res.redirect(
+    `${clientUrl}/payment?status=failed&tranId=${encodeURIComponent(tranId)}`
+  );
 });
 
 
@@ -531,17 +531,16 @@ router.post("/ssl/fail", (req: Request, res: Response) => {
    Customer cancelled the checkout.
 ---------------------------------------------------------- */
 
+
+
 router.post("/ssl/cancel", (req: Request, res: Response) => {
-  const clientUrl = process.env.CLIENT_URL?.replace(/\/$/, "");
+  const clientUrl = getClientUrl();
+  const tranId = String(req.body.tran_id || "");
 
-  if (!clientUrl) {
-    res.status(500).send("CLIENT_URL is missing");
-    return;
-  }
-
-  res.redirect(`${clientUrl}/payment/cancelled`);
+  res.redirect(
+    `${clientUrl}/payment?status=cancelled&tranId=${encodeURIComponent(tranId)}`
+  );
 });
-
 
 /* ---------------------------------------------------------
    PART H: IPN CALLBACK
@@ -579,4 +578,92 @@ router.post("/ssl/ipn", async (req: Request, res: Response) => {
     res.status(500).send("IPN processing failed");
   }
 });
+/* PART D: GET /api/payments/:tranId/status */
+
+// Check the payment status of the logged-in customer.
+router.get(
+  "/:tranId/status",
+  verifyAuth,
+  async (req: Request, res: Response) => {
+    try {
+      // Get the logged-in user from authentication middleware.
+      const currentUser = (req as AuthRequest).user;
+
+      if (!currentUser) {
+        res.status(401).json({
+          success: false,
+          message: "Unauthorized",
+        });
+        return;
+      }
+
+      // Only customers can check their own payment.
+      if (currentUser.role !== "customer") {
+        res.status(403).json({
+          success: false,
+          message: "Only customers can check payment status",
+        });
+        return;
+      }
+
+      // Read transaction ID from the URL.
+      const { tranId } = req.params;
+
+      if (!tranId) {
+        res.status(400).json({
+          success: false,
+          message: "Transaction ID is required",
+        });
+        return;
+      }
+
+      // Find payment belonging to this customer.
+      const payment = await Payment.findOne({
+        tranId,
+        customerId: String(currentUser._id),
+      });
+
+      if (!payment) {
+        res.status(404).json({
+          success: false,
+          message: "Payment not found",
+        });
+        return;
+      }
+
+      // Get parcel payment information.
+      const parcel = await Parcel.findById(payment.parcelId).select(
+        "trackingId paymentType paymentStatus status"
+      );
+
+      if (!parcel) {
+        res.status(404).json({
+          success: false,
+          message: "Parcel not found",
+        });
+        return;
+      }
+
+      // Return only safe payment information.
+      res.status(200).json({
+        success: true,
+        payment: {
+          tranId: payment.tranId,
+          amount: payment.amount,
+          currency: payment.currency,
+          status: payment.status,
+          paidAt: payment.paidAt ?? null,
+        },
+        parcel: {
+          trackingId: parcel.trackingId,
+          paymentType: parcel.paymentType,
+          paymentStatus: parcel.paymentStatus,
+          parcelStatus: parcel.status,
+        },
+      });
+    } catch (error) {
+      sendError(res, error);
+    }
+  }
+);
 export default router;
