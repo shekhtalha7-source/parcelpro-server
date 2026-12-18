@@ -24,6 +24,7 @@ export interface IPayment extends Document {
 
   createdAt: Date;
   paidAt?: Date;
+  sessionkey?: string;
 }
 
 // Payment Schema
@@ -34,6 +35,9 @@ const paymentSchema = new Schema<IPayment>(
       ref: "Parcel",
       required: true,
       index: true,
+      sessionkey: {
+  type: String,
+},
     },
 
     customerId: {
