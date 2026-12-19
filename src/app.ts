@@ -58,7 +58,7 @@ app.use("/api/branches", branchRoute);
 app.use("/api/admin", adminRoutes);
 app.use("/api/public", publicRoutes);
 app.use("/api/parcels", parcelRoutes);
-app.use("/api/operator/parcels", operatorParcelRoutes);
+app.use("/api/operator", operatorParcelRoutes);
 app.use("/api/owner", ownerRouter);
 app.use("/api/payments", paymentRoutes);
 // Export
