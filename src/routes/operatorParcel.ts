@@ -1131,4 +1131,139 @@ router.get(
     }
   }
 );
+
+// ---------- GET /api/operator/dashboard  (frontend-এর জন্য) ----------
+router.get(
+  "/dashboard",
+  verifyAuth,
+  requireRole("operator"),
+  async (req: Request, res: Response) => {
+    try {
+      const me = (req as AuthRequest).user!;
+      const branchId = me.branchId;
+
+      if (!branchId || !isValidObjectId(branchId)) {
+        return res.status(403).json({
+          success: false,
+          message: "No valid branch assigned",
+        });
+      }
+
+      const b = new mongoose.Types.ObjectId(String(branchId));
+
+      const [booked, atBranch, incoming, outForDelivery] = await Promise.all([
+        Parcel.countDocuments({ originBranchId: b, status: "BOOKED" }),
+        Parcel.countDocuments({
+          currentBranchId: b,
+          status: { $in: ["RECEIVED_AT_ORIGIN", "RECEIVED_AT_DESTINATION", "FAILED"] },
+        }),
+        Parcel.countDocuments({ destinationBranchId: b, status: "IN_TRANSIT" }),
+        Parcel.countDocuments({ destinationBranchId: b, status: "OUT_FOR_DELIVERY" }),
+      ]);
+
+      return res.status(200).json({
+        success: true,
+        counters: { booked, atBranch, incoming, outForDelivery },
+      });
+    } catch (err) {
+      return sendError(res, err);
+    }
+  }
+);
+
+// ---------- GET /api/operator/parcels?view=... (frontend-এর জন্য) ----------
+router.get(
+  "/parcels",
+  verifyAuth,
+  requireRole("operator"),
+  async (req: Request, res: Response) => {
+    try {
+      const me = (req as AuthRequest).user!;
+      const branchId = me.branchId;
+
+      if (!branchId || !isValidObjectId(branchId)) {
+        return res.status(403).json({
+          success: false,
+          message: "No valid branch assigned",
+        });
+      }
+
+      const b = new mongoose.Types.ObjectId(String(branchId));
+      const AT_BRANCH = ["RECEIVED_AT_ORIGIN", "RECEIVED_AT_DESTINATION", "FAILED"];
+
+      const view = typeof req.query.view === "string" ? req.query.view : "at-branch";
+      const q = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 100) : "";
+      const requestedStatus = typeof req.query.status === "string" ? req.query.status : "";
+
+      const page = Math.max(1, parseInt(String(req.query.page ?? "1"), 10) || 1);
+      const limit = Math.min(50, Math.max(1, parseInt(String(req.query.limit ?? "10"), 10) || 10));
+
+      if (requestedStatus && !(PARCEL_STATUSES as readonly string[]).includes(requestedStatus)) {
+        return res.status(400).json({ success: false, message: "Invalid parcel status" });
+      }
+
+      let filter: Record<string, any>;
+
+      if (view === "booked") {
+        filter = { originBranchId: b, status: "BOOKED" };
+      } else if (view === "incoming") {
+        filter = { destinationBranchId: b, status: "IN_TRANSIT" };
+      } else if (view === "destined") {
+        filter = { destinationBranchId: b, status: { $nin: ["DELIVERED", "CANCELLED"] } };
+      } else if (view === "out-for-delivery") {
+        filter = { destinationBranchId: b, status: "OUT_FOR_DELIVERY" };
+      } else if (view === "at-branch") {
+        filter = { currentBranchId: b, status: { $in: AT_BRANCH } };
+      } else {
+        return res.status(400).json({ success: false, message: "Invalid parcel view" });
+      }
+
+      if (requestedStatus) {
+        const current = filter.status;
+        const allowed =
+          typeof current === "string"
+            ? current === requestedStatus
+            : current?.$in
+            ? current.$in.includes(requestedStatus)
+            : current?.$nin
+            ? !current.$nin.includes(requestedStatus)
+            : true;
+
+        filter.status = allowed ? requestedStatus : { $in: [] };
+      }
+
+      if (q) {
+        const pattern = new RegExp(escapeRegex(q), "i");
+        filter.$or = [
+          { trackingId: pattern },
+          { "sender.name": pattern },
+          { "receiver.name": pattern },
+          { "receiver.phone": pattern },
+        ];
+      }
+
+      const [parcels, total] = await Promise.all([
+        Parcel.find(filter)
+          .sort({ createdAt: -1 })
+          .skip((page - 1) * limit)
+          .limit(limit)
+          .select(
+            "trackingId status paymentType paymentStatus codAmountDue weightKg deliveryCharge sender receiver originBranchId destinationBranchId createdAt"
+          )
+          .populate("originBranchId", "name district")
+          .populate("destinationBranchId", "name district")
+          .lean(),
+        Parcel.countDocuments(filter),
+      ]);
+
+      return res.status(200).json({
+        success: true,
+        parcels,
+        pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+      });
+    } catch (err) {
+      return sendError(res, err);
+    }
+  }
+);
 export default router;
