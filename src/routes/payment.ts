@@ -25,7 +25,7 @@ const paymentSchema = z.object({
   parcelId: z.string().min(1),
 
   customerName: z.string().trim().min(2),
-  customerEmail: z.string().email(),
+  customerEmail: z.string().email().optional(),
   customerPhone: z.string().trim().min(7),
   customerAddress: z.string().trim().min(3),
   customerCity: z.string().trim().min(2),
@@ -221,11 +221,11 @@ router.post(
           product_profile: "physical-goods",
 
           cus_name: data.customerName,
-          cus_email: data.customerEmail,
+         cus_email:data.customerEmail ?? currentUser.email,
           cus_phone: data.customerPhone,
           cus_add1: data.customerAddress,
-          cus_city: data.customerCity,
-          cus_country: "Bangladesh",
+          
+         cus_city: data.customerCity ?? "Dhaka",
         });
 
         // STEP 12: Send the request to SSLCommerz
